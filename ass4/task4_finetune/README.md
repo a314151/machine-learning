@@ -23,7 +23,8 @@ task4_finetune/
 ## 1. 安装依赖
 
 ```bash
-conda activate liruiyang
+conda create -n task4 python=3.10
+conda activate task4
 pip install -r requirements.txt
 ```
 
@@ -31,18 +32,15 @@ pip install -r requirements.txt
 
 ## 2. 准备 domain_corpus.txt
 
-`data/domain_corpus.txt` 已包含约 30 段古典中文风格的 ML 概念解释。请继续在文件末尾补充语料，建议总量 40-60 段。
+`data/domain_corpus.txt` 已包含 30 多段古典中文风格的 ML 概念解释。请继续在文件末尾补充语料，建议总量 50-70 段，让微调后的风格差异更明显。
 
 - 每段 100-180 个中文字符
 - 段落之间空一行
 - 以 `#` 开头的行为注释，不会被训练
 
-### 备选模型
+### 模型选择
 
-如果 `Qwen/Qwen2.5-0.5B` 下载较慢，可在命令行中替换为：
-- `distilgpt2` — 最小最快，但中文能力弱
-- `gpt2` — GPT-2 small，英文为主
-- `Qwen/Qwen2.5-0.5B` — 推荐，中英文均可
+默认使用 `Qwen/Qwen2.5-0.5B`。当前 LoRA target modules 按 Qwen2.5 结构设置，不建议直接替换成 `gpt2` 或 `distilgpt2`；如果要换模型，需要同步修改 `train_lora.py` 中的 `target_modules`。
 
 ## 3. 运行训练
 
@@ -53,6 +51,7 @@ CUDA_VISIBLE_DEVICES=0 python train_lora.py \
     --output_dir checkpoints/task4_lora \
     --epochs 3 \
     --batch_size 2 \
+    --warmup_steps 0 \
     --learning_rate 2e-4
 ```
 
@@ -71,6 +70,7 @@ CUDA_VISIBLE_DEVICES=0 python train_lora.py \
 | `--epochs` | 3 | 训练轮数 |
 | `--batch_size` | 2 | 每卡 batch size |
 | `--learning_rate` | 2e-4 | 学习率 |
+| `--warmup_steps` | 0 | 小数据训练建议不使用或少量 warmup |
 | `--max_seq_length` | 512 | 最大序列长度 |
 | `--lora_r` | 8 | LoRA rank |
 | `--gradient_accumulation_steps` | 4 | 梯度累积步数 |
@@ -86,7 +86,7 @@ CUDA_VISIBLE_DEVICES=0 python generate_compare.py \
 
 脚本会：
 1. 加载 base model 和 fine-tuned model（含 LoRA adapter）
-2. 对 5 个预设 prompt 分别生成文本
+2. 对 5 个预设续写 prompt 分别生成文本
 3. 将对比结果以 Markdown 表格写入 `outputs/comparison.md`
 
 ## 5. 报告中应展示的结果

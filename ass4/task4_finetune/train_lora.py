@@ -9,7 +9,6 @@ Usage:
 """
 
 import argparse
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -36,6 +35,7 @@ def parse_args():
     parser.add_argument("--learning_rate", type=float, default=2e-4)
     parser.add_argument("--batch_size", type=int, default=2)
     parser.add_argument("--gradient_accumulation_steps", type=int, default=4)
+    parser.add_argument("--warmup_steps", type=int, default=0)
     parser.add_argument("--lora_r", type=int, default=8)
     parser.add_argument("--lora_alpha", type=int, default=16)
     parser.add_argument("--lora_dropout", type=float, default=0.05)
@@ -49,27 +49,26 @@ def load_corpus(data_path: str) -> Dataset:
     with open(data_path, "r", encoding="utf-8") as f:
         raw = f.read()
 
-    # Remove comment lines starting with #
-    paragraphs = []
-    for para in raw.split("\n\n"):
-        para = para.strip()
-        if para and not para.startswith("#"):
-            paragraphs.append(para)
+    cleaned_lines = []
+    for line in raw.splitlines():
+        if not line.strip().startswith("#"):
+            cleaned_lines.append(line)
+    cleaned_text = "\n".join(cleaned_lines)
+
+    paragraphs = [para.strip() for para in cleaned_text.split("\n\n") if para.strip()]
 
     print(f"Loaded {len(paragraphs)} paragraphs from {data_path}")
     return Dataset.from_dict({"text": paragraphs})
 
 
 def tokenize_function(examples, tokenizer, max_seq_length):
-    """Tokenize text for causal LM. labels = input_ids."""
-    tokenized = tokenizer(
+    """Tokenize text for causal LM. The collator will set labels=input_ids."""
+    return tokenizer(
         examples["text"],
         truncation=True,
         max_length=max_seq_length,
         padding=False,  # dynamic padding via collator
     )
-    tokenized["labels"] = tokenized["input_ids"].copy()
-    return tokenized
 
 
 def main():
@@ -81,9 +80,10 @@ def main():
     outputs_dir = Path("outputs")
     outputs_dir.mkdir(parents=True, exist_ok=True)
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_cuda = torch.cuda.is_available()
+    device = "cuda" if use_cuda else "cpu"
     print(f"Using device: {device}")
-    if device == "cuda":
+    if use_cuda:
         print(f"GPU: {torch.cuda.get_device_name(0)}")
         print(f"BF16 supported: {torch.cuda.is_bf16_supported()}")
 
@@ -107,17 +107,17 @@ def main():
 
     # Load base model
     print(f"\nLoading model: {args.model_name}")
+    dtype = torch.bfloat16 if use_cuda and torch.cuda.is_bf16_supported() else torch.float32
     model = AutoModelForCausalLM.from_pretrained(
         args.model_name,
-        torch_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32,
+        torch_dtype=dtype,
         device_map="auto",
         trust_remote_code=True,
     )
     model.config.use_cache = False  # disable KV cache during training
 
     # Configure LoRA
-    # For Qwen2.5, use q_proj, k_proj, v_proj, o_proj.
-    # For GPT-2 style, use c_attn, c_proj. We set a broad list and let PEFT warn.
+    # These target module names are for Qwen2.5-style decoder blocks.
     lora_config = LoraConfig(
         task_type=TaskType.CAUSAL_LM,
         r=args.lora_r,
@@ -146,11 +146,11 @@ def main():
         gradient_accumulation_steps=args.gradient_accumulation_steps,
         learning_rate=args.learning_rate,
         weight_decay=0.01,
-        warmup_steps=50,
+        warmup_steps=args.warmup_steps,
         logging_steps=args.log_steps,
         save_steps=args.save_steps,
         save_total_limit=2,
-        bf16=torch.cuda.is_bf16_supported(),
+        bf16=use_cuda and torch.cuda.is_bf16_supported(),
         fp16=False,
         dataloader_num_workers=0,
         report_to=[],  # disable wandb
@@ -204,6 +204,8 @@ def main():
         plt.savefig(str(loss_png), dpi=150)
         plt.close()
         print(f"Loss curve saved to {loss_png}")
+    else:
+        print("No training loss entries were found in Trainer log history.")
 
     print("\nDone!")
 

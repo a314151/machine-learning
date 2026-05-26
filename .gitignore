@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+
+ass4/task4_finetune/checkpoints/
+ass4/task4_finetune/outputs/

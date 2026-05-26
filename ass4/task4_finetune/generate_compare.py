@@ -10,7 +10,6 @@ Usage:
 
 import argparse
 from pathlib import Path
-from typing import Optional
 
 import torch
 from transformers import AutoTokenizer, AutoModelForCausalLM
@@ -19,11 +18,11 @@ from peft import PeftModel
 
 # Default prompts for classical Chinese ML style evaluation
 DEFAULT_PROMPTS = [
-    "请解释 Transformer 中自注意力机制的作用。",
-    "RoPE 相比普通位置编码有何不同？",
-    "请说明语言模型为何使用 next-token prediction 作为训练目标。",
-    "请用古典中文风格解释梯度下降。",
-    "多头注意力机制为何优于单头注意力？",
+    "所谓自注意力机制者，",
+    "RoPE 者，",
+    "语言模型所以预测下一词者，",
+    "梯度下降之法，",
+    "多头注意力之妙，",
 ]
 
 # Generation parameters
@@ -56,9 +55,10 @@ def load_base_model(model_name: str):
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"  # for generation
 
+    dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
     model = AutoModelForCausalLM.from_pretrained(
         model_name,
-        torch_dtype=torch.bfloat16,
+        torch_dtype=dtype,
         device_map="auto",
         trust_remote_code=True,
     )
@@ -77,13 +77,9 @@ def load_finetuned_model(base_model, tokenizer, adapter_dir: str):
 
 def generate_text(model, tokenizer, prompt: str, gen_kwargs: dict) -> str:
     """Generate text for a single prompt."""
-    messages = [{"role": "user", "content": prompt}]
-    text = tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True,
-    )
-    inputs = tokenizer(text, return_tensors="pt").to(model.device)
+    # Qwen/Qwen2.5-0.5B is a base causal LM, so plain continuation prompts
+    # match the next-token fine-tuning objective better than chat templates.
+    inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
     with torch.no_grad():
         outputs = model.generate(
             **inputs,
